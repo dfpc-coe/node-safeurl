@@ -220,35 +220,42 @@ test('isSafeUrl — private IPv6 literal addresses blocked', async (t) => {
 });
 
 test('isPrivateIPv6 — loopback and unspecified', async (t) => {
-    await t.test('::1 is private', () => assert.strictEqual(isPrivateIPv6('::1'), true));
-    await t.test(':: is private', () => assert.strictEqual(isPrivateIPv6('::'), true));
+    await t.test('::1 is private', () => { assert.strictEqual(isPrivateIPv6('::1'), true); });
+    await t.test(':: is private', () => { assert.strictEqual(isPrivateIPv6('::'), true); });
 });
 
 test('isPrivateIPv6 — ULA fc00::/7', async (t) => {
-    await t.test('fc00::1', () => assert.strictEqual(isPrivateIPv6('fc00::1'), true));
-    await t.test('fd00::1', () => assert.strictEqual(isPrivateIPv6('fd00::1'), true));
-    await t.test('fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', () =>
-        assert.strictEqual(isPrivateIPv6('fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'), true));
-    await t.test('fe00:: is NOT ULA (just above fc00::/7)', () =>
-        assert.strictEqual(isPrivateIPv6('fe00::'), false));
+    await t.test('fc00::1', () => { assert.strictEqual(isPrivateIPv6('fc00::1'), true); });
+    await t.test('fd00::1', () => { assert.strictEqual(isPrivateIPv6('fd00::1'), true); });
+    await t.test('fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', () => {
+        assert.strictEqual(isPrivateIPv6('fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'), true);
+    });
+    await t.test('fe00:: is NOT ULA (just above fc00::/7)', () => {
+        assert.strictEqual(isPrivateIPv6('fe00::'), false);
+    });
 });
 
 test('isPrivateIPv6 — link-local fe80::/10', async (t) => {
-    await t.test('fe80::1', () => assert.strictEqual(isPrivateIPv6('fe80::1'), true));
-    await t.test('fe80::1%eth0 (zone id stripped)', () =>
-        assert.strictEqual(isPrivateIPv6('fe80::1%eth0'), true));
-    await t.test('febf::1', () => assert.strictEqual(isPrivateIPv6('febf::1'), true));
-    await t.test('fec0:: is private (deprecated site-local in @microsoft/antissrf)', () =>
-        assert.strictEqual(isPrivateIPv6('fec0::'), true));
+    await t.test('fe80::1', () => { assert.strictEqual(isPrivateIPv6('fe80::1'), true); });
+    await t.test('fe80::1%eth0 (zone id stripped)', () => {
+        assert.strictEqual(isPrivateIPv6('fe80::1%eth0'), true);
+    });
+    await t.test('febf::1', () => { assert.strictEqual(isPrivateIPv6('febf::1'), true); });
+    await t.test('fec0:: is private (deprecated site-local in @microsoft/antissrf)', () => {
+        assert.strictEqual(isPrivateIPv6('fec0::'), true);
+    });
 });
 
 test('isPrivateIPv6 — IPv4-mapped ::ffff:0:0/96', async (t) => {
-    await t.test('::ffff:10.0.0.1 (private v4)', () =>
-        assert.strictEqual(isPrivateIPv6('::ffff:a00:1'), true));
-    await t.test('::ffff:192.168.1.1 (private v4)', () =>
-        assert.strictEqual(isPrivateIPv6('::ffff:c0a8:101'), true));
-    await t.test('::ffff:8.8.8.8 (public v4)', () =>
-        assert.strictEqual(isPrivateIPv6('::ffff:808:808'), false));
+    await t.test('::ffff:10.0.0.1 (private v4)', () => {
+        assert.strictEqual(isPrivateIPv6('::ffff:a00:1'), true);
+    });
+    await t.test('::ffff:192.168.1.1 (private v4)', () => {
+        assert.strictEqual(isPrivateIPv6('::ffff:c0a8:101'), true);
+    });
+    await t.test('::ffff:8.8.8.8 (public v4)', () => {
+        assert.strictEqual(isPrivateIPv6('::ffff:808:808'), false);
+    });
 });
 
 test('isPrivateIPv6 — public addresses', async (t) => {
@@ -283,52 +290,52 @@ test('isSafeUrl — IPv6 zone ID bypass prevented', async (t) => {
 });
 
 test('isPrivateIPv4 — loopback 127.0.0.0/8', async (t) => {
-    await t.test('127.0.0.1', () => assert.strictEqual(isPrivateIPv4('127.0.0.1'), true));
-    await t.test('127.0.0.0', () => assert.strictEqual(isPrivateIPv4('127.0.0.0'), true));
-    await t.test('127.255.255.255', () => assert.strictEqual(isPrivateIPv4('127.255.255.255'), true));
-    await t.test('128.0.0.1 is NOT loopback', () => assert.strictEqual(isPrivateIPv4('128.0.0.1'), false));
+    await t.test('127.0.0.1', () => { assert.strictEqual(isPrivateIPv4('127.0.0.1'), true); });
+    await t.test('127.0.0.0', () => { assert.strictEqual(isPrivateIPv4('127.0.0.0'), true); });
+    await t.test('127.255.255.255', () => { assert.strictEqual(isPrivateIPv4('127.255.255.255'), true); });
+    await t.test('128.0.0.1 is NOT loopback', () => { assert.strictEqual(isPrivateIPv4('128.0.0.1'), false); });
 });
 
 test('isPrivateIPv4 — RFC 1918 10.0.0.0/8', async (t) => {
-    await t.test('10.0.0.0', () => assert.strictEqual(isPrivateIPv4('10.0.0.0'), true));
-    await t.test('10.0.0.1', () => assert.strictEqual(isPrivateIPv4('10.0.0.1'), true));
-    await t.test('10.255.255.255', () => assert.strictEqual(isPrivateIPv4('10.255.255.255'), true));
-    await t.test('9.255.255.255 is NOT 10/8', () => assert.strictEqual(isPrivateIPv4('9.255.255.255'), false));
-    await t.test('11.0.0.0 is NOT 10/8', () => assert.strictEqual(isPrivateIPv4('11.0.0.0'), false));
+    await t.test('10.0.0.0', () => { assert.strictEqual(isPrivateIPv4('10.0.0.0'), true); });
+    await t.test('10.0.0.1', () => { assert.strictEqual(isPrivateIPv4('10.0.0.1'), true); });
+    await t.test('10.255.255.255', () => { assert.strictEqual(isPrivateIPv4('10.255.255.255'), true); });
+    await t.test('9.255.255.255 is NOT 10/8', () => { assert.strictEqual(isPrivateIPv4('9.255.255.255'), false); });
+    await t.test('11.0.0.0 is NOT 10/8', () => { assert.strictEqual(isPrivateIPv4('11.0.0.0'), false); });
 });
 
 test('isPrivateIPv4 — RFC 1918 172.16.0.0/12', async (t) => {
-    await t.test('172.16.0.1', () => assert.strictEqual(isPrivateIPv4('172.16.0.1'), true));
-    await t.test('172.20.0.0', () => assert.strictEqual(isPrivateIPv4('172.20.0.0'), true));
-    await t.test('172.31.255.255', () => assert.strictEqual(isPrivateIPv4('172.31.255.255'), true));
-    await t.test('172.15.255.255 is below range', () => assert.strictEqual(isPrivateIPv4('172.15.255.255'), false));
-    await t.test('172.32.0.0 is above range', () => assert.strictEqual(isPrivateIPv4('172.32.0.0'), false));
-    await t.test('171.16.0.1 wrong first octet', () => assert.strictEqual(isPrivateIPv4('171.16.0.1'), false));
+    await t.test('172.16.0.1', () => { assert.strictEqual(isPrivateIPv4('172.16.0.1'), true); });
+    await t.test('172.20.0.0', () => { assert.strictEqual(isPrivateIPv4('172.20.0.0'), true); });
+    await t.test('172.31.255.255', () => { assert.strictEqual(isPrivateIPv4('172.31.255.255'), true); });
+    await t.test('172.15.255.255 is below range', () => { assert.strictEqual(isPrivateIPv4('172.15.255.255'), false); });
+    await t.test('172.32.0.0 is above range', () => { assert.strictEqual(isPrivateIPv4('172.32.0.0'), false); });
+    await t.test('171.16.0.1 wrong first octet', () => { assert.strictEqual(isPrivateIPv4('171.16.0.1'), false); });
 });
 
 test('isPrivateIPv4 — RFC 1918 192.168.0.0/16', async (t) => {
-    await t.test('192.168.0.0', () => assert.strictEqual(isPrivateIPv4('192.168.0.0'), true));
-    await t.test('192.168.1.1', () => assert.strictEqual(isPrivateIPv4('192.168.1.1'), true));
-    await t.test('192.168.255.255', () => assert.strictEqual(isPrivateIPv4('192.168.255.255'), true));
-    await t.test('192.167.255.255 is below range', () => assert.strictEqual(isPrivateIPv4('192.167.255.255'), false));
-    await t.test('192.169.0.0 is above range', () => assert.strictEqual(isPrivateIPv4('192.169.0.0'), false));
+    await t.test('192.168.0.0', () => { assert.strictEqual(isPrivateIPv4('192.168.0.0'), true); });
+    await t.test('192.168.1.1', () => { assert.strictEqual(isPrivateIPv4('192.168.1.1'), true); });
+    await t.test('192.168.255.255', () => { assert.strictEqual(isPrivateIPv4('192.168.255.255'), true); });
+    await t.test('192.167.255.255 is below range', () => { assert.strictEqual(isPrivateIPv4('192.167.255.255'), false); });
+    await t.test('192.169.0.0 is above range', () => { assert.strictEqual(isPrivateIPv4('192.169.0.0'), false); });
 });
 
 test('isPrivateIPv4 — link-local 169.254.0.0/16', async (t) => {
-    await t.test('169.254.0.1', () => assert.strictEqual(isPrivateIPv4('169.254.0.1'), true));
-    await t.test('169.254.169.254 (metadata)', () => assert.strictEqual(isPrivateIPv4('169.254.169.254'), true));
-    await t.test('169.254.255.255', () => assert.strictEqual(isPrivateIPv4('169.254.255.255'), true));
-    await t.test('169.253.255.255 is below range', () => assert.strictEqual(isPrivateIPv4('169.253.255.255'), false));
-    await t.test('169.255.0.0 is above range', () => assert.strictEqual(isPrivateIPv4('169.255.0.0'), false));
+    await t.test('169.254.0.1', () => { assert.strictEqual(isPrivateIPv4('169.254.0.1'), true); });
+    await t.test('169.254.169.254 (metadata)', () => { assert.strictEqual(isPrivateIPv4('169.254.169.254'), true); });
+    await t.test('169.254.255.255', () => { assert.strictEqual(isPrivateIPv4('169.254.255.255'), true); });
+    await t.test('169.253.255.255 is below range', () => { assert.strictEqual(isPrivateIPv4('169.253.255.255'), false); });
+    await t.test('169.255.0.0 is above range', () => { assert.strictEqual(isPrivateIPv4('169.255.0.0'), false); });
 });
 
 test('isPrivateIPv4 — CGNAT 100.64.0.0/10', async (t) => {
-    await t.test('100.64.0.0', () => assert.strictEqual(isPrivateIPv4('100.64.0.0'), true));
-    await t.test('100.64.0.1', () => assert.strictEqual(isPrivateIPv4('100.64.0.1'), true));
-    await t.test('100.100.0.1', () => assert.strictEqual(isPrivateIPv4('100.100.0.1'), true));
-    await t.test('100.127.255.255', () => assert.strictEqual(isPrivateIPv4('100.127.255.255'), true));
-    await t.test('100.63.255.255 is below range', () => assert.strictEqual(isPrivateIPv4('100.63.255.255'), false));
-    await t.test('100.128.0.0 is above range', () => assert.strictEqual(isPrivateIPv4('100.128.0.0'), false));
+    await t.test('100.64.0.0', () => { assert.strictEqual(isPrivateIPv4('100.64.0.0'), true); });
+    await t.test('100.64.0.1', () => { assert.strictEqual(isPrivateIPv4('100.64.0.1'), true); });
+    await t.test('100.100.0.1', () => { assert.strictEqual(isPrivateIPv4('100.100.0.1'), true); });
+    await t.test('100.127.255.255', () => { assert.strictEqual(isPrivateIPv4('100.127.255.255'), true); });
+    await t.test('100.63.255.255 is below range', () => { assert.strictEqual(isPrivateIPv4('100.63.255.255'), false); });
+    await t.test('100.128.0.0 is above range', () => { assert.strictEqual(isPrivateIPv4('100.128.0.0'), false); });
 });
 
 test('isPrivateIPv4 — public IPs', async (t) => {

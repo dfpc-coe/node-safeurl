@@ -5,6 +5,7 @@ import { TypeCompiler } from '@sinclair/typebox/compiler';
 import { fetch, Response } from 'undici';
 import type { RequestInfo, RequestInit } from 'undici';
 import { isSafeUrl } from './safeurl.js';
+import { unguardedDispatcher } from './dispatcher.js';
 
 const cache = new WeakMap<TSchema, ReturnType<typeof TypeCompiler.Compile>>();
 
@@ -68,8 +69,7 @@ export class TypedResponse extends Response {
 
         if (result) return body;
 
-        const errors = typeChecker.Errors(body);
-        const firstError = errors[Symbol.iterator]().next().value ?? null;
+        const firstError = typeChecker.Errors(body).First() ?? null;
 
         if (opts?.verbose) {
             throw new Err(500, null, `Internal Validation Error: ${JSON.stringify(firstError ?? null)} -- Body: ${JSON.stringify(body)}`);
@@ -84,8 +84,8 @@ const MAX_REDIRECTS = 10;
 
 function extractHref(input: RequestInfo): string {
     if (typeof input === 'string') return input;
-    if (input instanceof URL) return input.href;
-    return (input as { url?: string }).url ?? input.toString();
+    if ('href' in input) return input.href;
+    return input.url;
 }
 
 export default async function (
@@ -105,10 +105,17 @@ export default async function (
             : timeoutSignal;
     }
 
+    // This wrapper classifies the initial URL and every redirect hop itself, so when a
+    // global guard is installed the request goes to the dispatcher the guard replaced.
+    // Otherwise the guard - which knows nothing of `safeUrlAllow` or `safeUrl: false` -
+    // would refuse connections the caller has explicitly permitted here.
+    const bypass = unguardedDispatcher();
+    if (bypass && !('dispatcher' in fetchInit)) fetchInit.dispatcher = bypass;
+
     if (safeUrl) {
         // Reject custom dispatchers: they can route requests to arbitrary internal
         // services regardless of what URL was validated, bypassing SSRF protection.
-        if ('dispatcher' in fetchInit) {
+        if (init && 'dispatcher' in init) {
             throw new Err(403, null, 'Custom dispatchers are not permitted when safeUrl is enabled');
         }
 

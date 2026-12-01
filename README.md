@@ -2,145 +2,199 @@
 
 <p align=center>SSRF-safe URL validation library for Node.js</p>
 
-Lightweight TypeScript library for validating URLs to prevent Server-Side Request Forgery (SSRF) attacks. It blocks requests to private IP ranges, localhost, link-local addresses, and other special-purpose networks using Microsoft's maintained [`@microsoft/antissrf`](https://www.npmjs.com/package/@microsoft/antissrf) block lists.
+When a server fetches a URL that a user supplied, that user can point it at
+things only the server can reach: `localhost`, a private network, or the cloud
+metadata endpoint. This is Server-Side Request Forgery (SSRF).
 
-## About
-
-`node-safeurl` provides the following exports:
-
-- **`fetch(input, init?)`** — SSRF-safe drop-in replacement for the global `fetch`. Validates the URL (and every redirect hop) before making the request, and returns a `TypedResponse`. Pass `{ safeUrl: false }` to opt out of validation entirely, or `{ safeUrlAllow: [...] }` to allow specific private-network origins while keeping all other SSRF checks active.
-- **`TypedResponse`** — Subclass of `Response` that adds a `.typed(schema)` method for runtime-validated JSON parsing via TypeBox.
-- **`FetchInit`** — TypeScript interface extending `RequestInit` with the optional `safeUrl` boolean and `safeUrlAllow` string-array fields.
-- **`isSafeUrl(href, opts?)`** — Async function that validates a URL is safe to fetch. Checks protocol, hostname, IP literals, and performs DNS resolution to guard against DNS rebinding attacks. Pass `{ allow: [...] }` to exempt specific origins or hostnames from all checks.
-- **`SafeUrlOptions`** — TypeScript interface for the options accepted by `isSafeUrl`.
-- **`isPrivateIPv4(address)`** — Synchronous check for private/special-purpose IPv4 addresses.
-- **`isPrivateIPv6(address)`** — Synchronous check for private/special-purpose IPv6 addresses.
+`node-safeurl` stops those requests. It refuses URLs that point at private or
+special-purpose addresses, using the block lists Microsoft maintains in
+[`@microsoft/antissrf`](https://www.npmjs.com/package/@microsoft/antissrf).
 
 ## Installation
-
-### NPM
 
 ```bash
 npm install @tak-ps/node-safeurl
 ```
 
-## Usage
+## Which tool do I need?
+
+| You want to... | Use |
+| --- | --- |
+| Fetch a URL a user gave you | [`fetch`](#fetch) |
+| Protect every request in the process, including code you did not write | [`installGlobalGuard`](#global-guard) |
+| Check a URL without fetching it | [`isSafeUrl`](#issafeurl) |
+| Check a single IP address | [`isPrivateIPv4` / `isPrivateIPv6`](#ip-checks) |
+
+## fetch
+
+A replacement for the global `fetch`. It checks the URL, and every redirect it
+follows, before any request is sent.
 
 ```js
-import fetch, { isSafeUrl, isPrivateIPv4, isPrivateIPv6 } from '@tak-ps/node-safeurl';
-import { Type } from '@sinclair/typebox';
+import { fetch } from '@tak-ps/node-safeurl';
 
-// SSRF-safe fetch — validates the URL and every redirect hop automatically
 const res = await fetch('https://example.com/api/data');
-const data = await res.typed(Type.Object({ id: Type.Number() }));
+```
 
-// Opt out of SSRF validation entirely for trusted internal calls
-const internal = await fetch('http://localhost:3000/health', { safeUrl: false });
+An unsafe URL throws a `403` error. More than 10 redirects throws a `400`.
 
-// Allow a specific private-network origin while keeping all other SSRF checks active
-const api = await fetch('http://10.0.0.5:8080/api/status', {
+It takes the usual `fetch` options, plus three of its own:
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `safeUrl` | `true` | Set to `false` to skip all checks for this request. |
+| `safeUrlAllow` | `[]` | Origins or hostnames that are allowed even though they are private. Everything else is still checked. |
+| `timeout` | `20000` | Milliseconds before the request is aborted, redirects included. `0` disables it. |
+
+```js
+// Allow one internal service, keep every other check
+await fetch('http://10.0.0.5:8080/status', {
     safeUrlAllow: ['http://10.0.0.5:8080'],
 });
 
-// Validate a URL manually before fetching
-const result = await isSafeUrl('https://example.com/api');
-if (result.safe) {
-    // Safe to fetch
-    const response = await fetch(result.url);
-} else {
-    console.error('Blocked:', result.reason);
-}
-
-// Validate a URL while allowing a known private endpoint
-const result2 = await isSafeUrl('http://192.168.1.10/health', {
-    allow: ['192.168.1.10'],
-});
-
-// Check individual IPs
-isPrivateIPv4('192.168.1.1');  // true
-isPrivateIPv4('8.8.8.8');      // false
-isPrivateIPv6('::1');          // true
-isPrivateIPv6('2606:4700:4700::1111'); // false
+// Skip checks entirely for a call you fully trust
+await fetch('http://localhost:3000/health', { safeUrl: false });
 ```
 
-## API
+An entry in `safeUrlAllow` is either an origin (`http://10.0.0.5:8080`) or a
+bare hostname (`10.0.0.5`).
 
-### `fetch(input, init?): Promise<TypedResponse>`
+You cannot pass your own `dispatcher` while `safeUrl` is on, because a custom
+dispatcher can send the request somewhere other than the URL that was checked.
 
-SSRF-safe drop-in replacement for the global `fetch`. Validates the initial URL and every redirect destination against `isSafeUrl` before the request is made. Throws an `Err(403)` if a URL is deemed unsafe.
+### Validated JSON
 
-`init` accepts all standard `RequestInit` options plus:
-- `safeUrl` (`boolean`, default `true`) — set to `false` to skip all SSRF validation (e.g. for fully trusted internal endpoints).
-- `safeUrlAllow` (`string[]`, default `[]`) — list of origins (e.g. `"http://10.0.0.5:8080"`) or bare hostnames (e.g. `"10.0.0.5"`) that bypass SSRF checks while all other URLs remain validated. Use this instead of `safeUrl: false` when only specific private-network endpoints need to be exempted.
-
-Custom `dispatcher` options are rejected when `safeUrl` is `true` because they can bypass SSRF protection.
-
-### `TypedResponse`
-
-Subclass of `Response` returned by `fetch`. Adds:
-
-#### `.typed<T>(schema: TSchema): Promise<Static<T>>`
-
-Parses the response body as JSON and validates it against a [TypeBox](https://github.com/sinclairzx81/typebox) schema. Throws `Err(500)` if validation fails.
+The response has one extra method, `.typed(schema)`. It parses the body as JSON
+and validates it against a [TypeBox](https://github.com/sinclairzx81/typebox)
+schema, throwing a `500` error if the body does not match.
 
 ```js
+import { Type } from '@sinclair/typebox';
+
 const res = await fetch('https://api.example.com/user/1');
+
 const user = await res.typed(Type.Object({
     id: Type.Number(),
     name: Type.String(),
 }));
 ```
 
-### `FetchInit`
+## Global Guard
 
-TypeScript interface extending `RequestInit` with additional fields:
+The `fetch` above only protects the calls that use it. Any code that reaches
+for Node's built-in `fetch` instead, yours or a dependency's, is unprotected.
 
-```ts
-interface FetchInit extends RequestInit {
-    safeUrl?: boolean;      // default: true — set false to skip all SSRF checks
-    safeUrlAllow?: string[]; // origins or hostnames exempt from SSRF checks
+`installGlobalGuard()` closes that gap. Call it once at startup and every
+request made through Node's built-in `fetch` or `undici` is checked as its
+connection is opened, redirects included.
+
+```js
+import { installGlobalGuard } from '@tak-ps/node-safeurl';
+
+installGlobalGuard({
+    // Internal services this process is expected to reach
+    allow: ['http://tiles.internal:8080', 'media-server'],
+});
+
+// Anywhere else in the codebase, with no changes:
+await fetch('http://cdn.example.com/tilejson.json');
+// If that host redirects to http://169.254.169.254/, the redirect is refused
+```
+
+A blocked request fails with the usual `TypeError: fetch failed`. Its `cause`
+is an `Error` with the reason and `code: 'ERR_SAFEURL_BLOCKED'`. The code is
+also exported as `BLOCKED_CODE`.
+
+| Option | What it does |
+| --- | --- |
+| `allow` | Origins or hostnames that are always permitted, same format as `safeUrlAllow`. |
+| `connect` | undici connector options: TLS settings, timeouts, keep-alive. |
+| `agent` | undici agent options: pool size, pipelining. |
+
+Things to know:
+
+- **It only covers undici.** Code that uses `node:http` or `node:https`
+  directly, such as the AWS SDK, is not affected.
+- **It replaces the global dispatcher.** If your process sets its own, such as
+  a proxy agent, pass those settings through `agent` and `connect`, or build
+  your own dispatcher with `guardedAgent()` or `guardedConnector()`.
+- **It checks the address the socket actually connects to.** A hostname cannot
+  pass the check and then resolve to a private address afterwards.
+- **This package's `fetch` skips the guard.** It already checks every hop
+  itself, and the guard would otherwise refuse requests you allowed with
+  `safeUrl: false` or `safeUrlAllow`.
+
+Related functions:
+
+| Function | What it does |
+| --- | --- |
+| `installGlobalGuard(opts?)` | Installs the guard and returns the dispatcher it replaced. Calling it again replaces the options. |
+| `uninstallGlobalGuard()` | Puts the previous dispatcher back. |
+| `isGlobalGuardInstalled()` | Returns `true` while the guard is installed. |
+| `guardedAgent(opts?)` | The undici `Agent` the guard uses, for installing somewhere other than globally. |
+| `guardedConnector(opts?)` | The undici connector the agent uses. |
+
+## isSafeUrl
+
+Checks a URL without fetching it.
+
+```js
+import { isSafeUrl } from '@tak-ps/node-safeurl';
+
+const result = await isSafeUrl('https://example.com/api');
+
+if (!result.safe) {
+    console.error('Blocked:', result.reason);
 }
 ```
 
-### `isSafeUrl(href: string, opts?: SafeUrlOptions): Promise<{ safe: boolean; url?: URL; reason?: string }>`
+The result has three fields:
 
-Validates that a URL is safe to fetch from a server context. Returns an object with:
-- `safe` — `true` if the URL is safe, `false` if it should be blocked
-- `url` — The parsed `URL` object (when the URL could be parsed)
-- `reason` — A human-readable string explaining why the URL was blocked
+| Field | Meaning |
+| --- | --- |
+| `safe` | `true` if the URL may be fetched. |
+| `url` | The parsed `URL`, when the string could be parsed. |
+| `reason` | Why the URL was blocked. |
 
-`opts` accepts:
-- `allow` (`string[]`) — origins (e.g. `"http://10.0.0.5:8080"`) or bare hostnames that are unconditionally considered safe, bypassing all checks below.
+A URL is safe when all of these hold:
 
-Checks performed (when not matched by `allow`):
-1. URL must be parseable
-2. Protocol must be `http:` or `https:`
-3. Hostname must not be `localhost` or `0.0.0.0`
-4. IP literal hostnames must not be in private/special-purpose ranges
-5. DNS resolution results must not map to private/special-purpose IPs
+1. It parses as a URL.
+2. Its protocol is `http:` or `https:`.
+3. Its hostname is not `localhost` or `0.0.0.0`.
+4. If the hostname is an IP address, it is not in a blocked range.
+5. Every address the hostname resolves to in DNS is outside the blocked ranges.
 
-### `SafeUrlOptions`
+Pass `{ allow: [...] }` to exempt specific origins or hostnames:
 
-```ts
-interface SafeUrlOptions {
-    allow?: string[]; // origins or hostnames exempt from all SSRF checks
-}
+```js
+await isSafeUrl('http://192.168.1.10/health', { allow: ['192.168.1.10'] });
 ```
 
-### `isPrivateIPv4(hostname: string): boolean`
+`isSafeUrl` only checks the URL you give it. If you then fetch that URL with
+the built-in `fetch`, a redirect can still lead somewhere private. Use this
+package's `fetch` or the global guard to cover redirects.
 
-Returns `true` if the given string is a valid IPv4 address in a private or special-purpose range.
+## IP checks
 
-### `isPrivateIPv6(address: string): boolean`
+Both take a string and return `true` if it is an address in a blocked range.
 
-Returns `true` if the given string is a valid IPv6 address in a private or special-purpose range.
+```js
+import { isPrivateIPv4, isPrivateIPv6 } from '@tak-ps/node-safeurl';
+
+isPrivateIPv4('192.168.1.1');           // true
+isPrivateIPv4('8.8.8.8');               // false
+isPrivateIPv6('::1');                   // true
+isPrivateIPv6('2606:4700:4700::1111');  // false
+```
 
 ## Blocked Ranges
 
-The following ranges are blocked (via `@microsoft/antissrf`):
+The full list comes from `@microsoft/antissrf`. It includes:
 
-- **IPv4**: Loopback (127.0.0.0/8), RFC 1918 (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), Link-local (169.254.0.0/16), CGNAT (100.64.0.0/10), and more
-- **IPv6**: Loopback (::1/128), ULA (fc00::/7), Link-local (fe80::/10), IPv4-mapped (::ffff:0:0/96), and more
+| | Ranges |
+| --- | --- |
+| IPv4 | Loopback `127.0.0.0/8`, private `10.0.0.0/8` `172.16.0.0/12` `192.168.0.0/16`, link-local `169.254.0.0/16`, CGNAT `100.64.0.0/10` |
+| IPv6 | Loopback `::1/128`, unique local `fc00::/7`, link-local `fe80::/10`, IPv4-mapped `::ffff:0:0/96` |
 
 ## License
 

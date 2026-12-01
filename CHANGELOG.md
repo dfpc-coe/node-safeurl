@@ -12,6 +12,14 @@
 
 ### Pending Fixed
 
+### v1.9.0 - 2026-12-01
+
+- :tada: Add `installGlobalGuard()`/`uninstallGlobalGuard()`/`guardedAgent()`/`guardedConnector()` - process wide SSRF protection routing all undici traffic, including Node's global `fetch`, through a dispatcher that refuses connections to private/special-purpose addresses on every redirect hop
+- :rocket: `fetch` bypasses an installed global guard and uses the dispatcher it replaced, as it validates every hop itself and would otherwise refuse requests the caller permitted via `safeUrl: false` / `safeUrlAllow`
+- :rocket: Share the hostname/address classification between `isSafeUrl` and the guard so both enforce identical rules
+- :rocket: Migrate to oxlint (type-aware) and build with TypeScript 7
+- :arrow_up: Update GitHub Actions to latest major versions
+
 ### v1.8.0 - 2026-07-09
 
 - :tada: Add a default 20s request `timeout` to `fetch`, applied across all redirect hops and combinable with a caller-supplied `signal`
