@@ -12,6 +12,12 @@
 
 ### Pending Fixed
 
+### v1.10.0 - 2026-12-03
+
+- :tada: Add a `maxBytes` option to `fetch` that refuses a response declaring a larger `Content-Length` and fails the read of a body that exceeds it while streaming
+- :bug: `fetch` no longer forwards credential headers (`Authorization`, `Cookie`, `Proxy-Authorization`, and names containing `authorization`, `token`, `api-key`, `secret`, `password` or `credential`) when a redirect leaves the origin of the original request; `sensitiveHeaders` adds further names
+- :rocket: Discard the body of a redirect response before following it
+
 ### v1.9.0 - 2026-12-01
 
 - :tada: Add `installGlobalGuard()`/`uninstallGlobalGuard()`/`guardedAgent()`/`guardedConnector()` - process wide SSRF protection routing all undici traffic, including Node's global `fetch`, through a dispatcher that refuses connections to private/special-purpose addresses on every redirect hop

@@ -38,13 +38,15 @@ const res = await fetch('https://example.com/api/data');
 
 An unsafe URL throws a `403` error. More than 10 redirects throws a `400`.
 
-It takes the usual `fetch` options, plus three of its own:
+It takes the usual `fetch` options, plus five of its own:
 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `safeUrl` | `true` | Set to `false` to skip all checks for this request. |
 | `safeUrlAllow` | `[]` | Origins or hostnames that are allowed even though they are private. Everything else is still checked. |
 | `timeout` | `20000` | Milliseconds before the request is aborted, redirects included. `0` disables it. |
+| `maxBytes` | unlimited | Largest response body to accept, in bytes. A larger declared `Content-Length` is refused up front; a body that turns out larger fails while it is read. |
+| `sensitiveHeaders` | `[]` | Extra request header names treated as credentials. Along with `Cookie`, `Proxy-Authorization` and any header whose name contains `authorization`, `token`, `api-key`, `secret`, `password` or `credential`, they are dropped when a redirect leaves the original origin. |
 
 ```js
 // Allow one internal service, keep every other check

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { Type } from '@sinclair/typebox';
 import { Response } from 'undici';
 import safeFetch, { TypedResponse } from '../lib/fetch.js';
@@ -217,4 +219,136 @@ test('TypedResponse.typed() — coerce: false passes when types already match', 
     const res = makeTypedResponse({ expires_in: 14400 });
     const result = await res.typed(Schema, { coerce: false });
     assert.strictEqual(result.expires_in, 14400);
+});
+
+async function listen(handler: http.RequestListener): Promise<{ origin: string; close: () => Promise<void> }> {
+    const server = http.createServer(handler);
+    await new Promise<void>((resolve) => {
+        server.listen(0, '127.0.0.1', resolve);
+    });
+
+    return {
+        origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        close: () => new Promise<void>((resolve) => {
+            server.close(() => {
+                resolve();
+            });
+        }),
+    };
+}
+
+test('safeFetch — maxBytes', async (t) => {
+    const upstream = await listen((req, res) => {
+        if (req.url === '/small') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end('{"name":"ok"}');
+        } else if (req.url === '/declared') {
+            res.writeHead(200, { 'content-length': '4096' });
+            res.end(Buffer.alloc(4096));
+        } else {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.write('"');
+            for (let i = 0; i < 64; i++) res.write('a'.repeat(1024));
+            res.end('"');
+        }
+    });
+
+    t.after(() => upstream.close());
+
+    await t.test('body under the limit reads normally and keeps its url', async () => {
+        const res = await safeFetch(`${upstream.origin}/small`, { safeUrl: false, maxBytes: 1024 });
+
+        assert.strictEqual(res.url, `${upstream.origin}/small`);
+        assert.deepStrictEqual(await res.typed(Type.Object({ name: Type.String() })), { name: 'ok' });
+    });
+
+    await t.test('declared Content-Length over the limit is refused', async () => {
+        await assert.rejects(
+            () => safeFetch(`${upstream.origin}/declared`, { safeUrl: false, maxBytes: 1024 }),
+            /Response body exceeds the 1024 byte limit/,
+        );
+    });
+
+    await t.test('undeclared body over the limit fails while reading', async () => {
+        const res = await safeFetch(`${upstream.origin}/chunked`, { safeUrl: false, maxBytes: 1024 });
+
+        await assert.rejects(() => res.text(), /Response body exceeds the 1024 byte limit/);
+    });
+
+    await t.test('unlimited when omitted', async () => {
+        const res = await safeFetch(`${upstream.origin}/chunked`, { safeUrl: false });
+
+        assert.strictEqual((await res.text()).length, 64 * 1024 + 2);
+    });
+});
+
+test('safeFetch — credentials are dropped on a cross-origin redirect', async (t) => {
+    const seen: Array<{ host: string; headers: http.IncomingHttpHeaders }> = [];
+
+    const other = await listen((req, res) => {
+        seen.push({ host: 'other', headers: req.headers });
+        res.writeHead(200);
+        res.end('ok');
+    });
+
+    const origin = await listen((req, res) => {
+        seen.push({ host: 'origin', headers: req.headers });
+
+        if (req.url === '/cross') {
+            res.writeHead(302, { location: `${other.origin}/landed` });
+        } else if (req.url === '/same') {
+            res.writeHead(302, { location: '/landed' });
+        } else {
+            res.writeHead(200);
+        }
+
+        res.end();
+    });
+
+    t.after(async () => {
+        await origin.close();
+        await other.close();
+    });
+
+    const init = {
+        safeUrlAllow: [origin.origin, other.origin],
+        sensitiveHeaders: ['X-Custom-Session'],
+        headers: {
+            'Authorization': 'Bearer one',
+            'X-Esri-Authorization': 'Bearer two',
+            'Cookie': 'a=b',
+            'X-Api-Key': 'three',
+            'X-Custom-Session': 'four',
+            'Accept': 'application/json',
+            'Referer': 'https://app.example.com',
+        },
+    };
+
+    await t.test('same-origin redirect keeps every header', async () => {
+        seen.length = 0;
+        const res = await safeFetch(`${origin.origin}/same`, init);
+
+        assert.strictEqual(res.status, 200);
+        assert.strictEqual(seen.length, 2);
+        assert.strictEqual(seen[1].headers.authorization, 'Bearer one');
+        assert.strictEqual(seen[1].headers['x-esri-authorization'], 'Bearer two');
+        assert.strictEqual(seen[1].headers['x-custom-session'], 'four');
+    });
+
+    await t.test('cross-origin redirect drops credentials and keeps the rest', async () => {
+        seen.length = 0;
+        const res = await safeFetch(`${origin.origin}/cross`, init);
+
+        assert.strictEqual(await res.text(), 'ok');
+        assert.strictEqual(seen.length, 2);
+        assert.strictEqual(seen[0].headers.authorization, 'Bearer one');
+
+        const landed = seen[1];
+        assert.strictEqual(landed.host, 'other');
+        for (const name of ['authorization', 'x-esri-authorization', 'cookie', 'x-api-key', 'x-custom-session']) {
+            assert.strictEqual(landed.headers[name], undefined, `${name} must not be forwarded`);
+        }
+        assert.strictEqual(landed.headers.accept, 'application/json');
+        assert.strictEqual(landed.headers.referer, 'https://app.example.com');
+    });
 });

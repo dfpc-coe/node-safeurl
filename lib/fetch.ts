@@ -2,7 +2,7 @@ import Err from '@openaddresses/batch-error';
 import type { Static, TSchema, TUnknown } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { TypeCompiler } from '@sinclair/typebox/compiler';
-import { fetch, Response } from 'undici';
+import { fetch, Headers, Response } from 'undici';
 import type { RequestInfo, RequestInit } from 'undici';
 import { isSafeUrl } from './safeurl.js';
 import { unguardedDispatcher } from './dispatcher.js';
@@ -31,6 +31,88 @@ export interface FetchInit extends RequestInit {
      * and the timeout are honoured — whichever aborts first wins.
      */
     timeout?: number;
+    /**
+     * Largest response body to accept, in bytes.  A response declaring a larger
+     * `Content-Length` is refused before its body is read, and a body that turns
+     * out larger while streaming fails the read.  Unlimited when omitted.
+     */
+    maxBytes?: number;
+    /**
+     * Additional request header names that carry credentials.  They are dropped,
+     * alongside the built in set, when a redirect leaves the origin of the
+     * original request.
+     */
+    sensitiveHeaders?: string[];
+}
+
+const SENSITIVE_HEADER = /^(cookie|proxy-authorization)$|authorization|token|api-?key|secret|password|credential/i;
+
+/** Request headers without those carrying credentials */
+function withoutCredentials(init: RequestInit['headers'], sensitive: string[]): Headers {
+    const extra = new Set(sensitive.map((name) => name.toLowerCase()));
+    const headers = new Headers();
+
+    for (const [name, value] of new Headers(init)) {
+        if (!SENSITIVE_HEADER.test(name) && !extra.has(name.toLowerCase())) headers.append(name, value);
+    }
+
+    return headers;
+}
+
+function tooLarge(maxBytes: number): Err {
+    return new Err(400, null, `Response body exceeds the ${maxBytes} byte limit`);
+}
+
+/** Cap a response body so reading it fails once it exceeds `maxBytes` */
+function limitBody(response: Response, maxBytes?: number): Response {
+    if (maxBytes === undefined) return response;
+
+    const declared = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+        void response.body?.cancel().catch(() => undefined);
+        throw tooLarge(maxBytes);
+    }
+
+    if (!response.body) return response;
+
+    const reader: {
+        read(): Promise<{ done: boolean; value?: Uint8Array }>;
+        cancel(reason?: unknown): Promise<void>;
+    } = response.body.getReader();
+    let total = 0;
+
+    const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+            const { done, value } = await reader.read();
+
+            if (done || !value) {
+                controller.close();
+                return;
+            }
+
+            total += value.byteLength;
+
+            if (total > maxBytes) {
+                await reader.cancel().catch(() => undefined);
+                controller.error(tooLarge(maxBytes));
+            } else {
+                controller.enqueue(value);
+            }
+        },
+        async cancel(reason) {
+            await reader.cancel(reason);
+        },
+    });
+
+    const limited = new Response(body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+    });
+
+    Object.defineProperty(limited, 'url', { value: response.url });
+
+    return limited;
 }
 
 export class TypedResponse extends Response {
@@ -92,7 +174,7 @@ export default async function (
     input: RequestInfo,
     init?: FetchInit,
 ): Promise<TypedResponse> {
-    const { safeUrl = true, safeUrlAllow: allow, timeout = DEFAULT_TIMEOUT_MS, ...fetchInit } = init ?? {};
+    const { safeUrl = true, safeUrlAllow: allow, timeout = DEFAULT_TIMEOUT_MS, maxBytes, sensitiveHeaders = [], ...fetchInit } = init ?? {};
 
     // Attach a timeout AbortSignal covering the whole operation (all redirect
     // hops share the same deadline). If the caller passed their own signal,
@@ -130,6 +212,7 @@ export default async function (
         const callerRedirect = fetchInit.redirect;
         fetchInit.redirect = 'manual';
 
+        const origin = new URL(extractHref(input)).origin;
         let currentInput: RequestInfo = input;
         let hops = 0;
 
@@ -137,7 +220,7 @@ export default async function (
             const response = await fetch(currentInput, fetchInit);
 
             if (!REDIRECT_STATUSES.has(response.status) || callerRedirect === 'manual') {
-                return new TypedResponse(response);
+                return new TypedResponse(limitBody(response, maxBytes));
             }
 
             if (callerRedirect === 'error') {
@@ -150,7 +233,7 @@ export default async function (
 
             const location = response.headers.get('location');
             if (!location) {
-                return new TypedResponse(response);
+                return new TypedResponse(limitBody(response, maxBytes));
             }
 
             // Resolve relative Location headers against the current request URL.
@@ -171,9 +254,16 @@ export default async function (
                 fetchInit.body = undefined;
             }
 
+            // Credentials were issued for the original origin - never hand them to another.
+            if (new URL(resolved).origin !== origin) {
+                fetchInit.headers = withoutCredentials(fetchInit.headers, sensitiveHeaders);
+            }
+
+            await response.body?.cancel().catch(() => undefined);
+
             currentInput = resolved;
         }
     }
 
-    return new TypedResponse(await fetch(input, fetchInit));
+    return new TypedResponse(limitBody(await fetch(input, fetchInit), maxBytes));
 }
