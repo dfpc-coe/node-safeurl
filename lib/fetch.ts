@@ -252,6 +252,14 @@ export default async function (
             if (switchToGet) {
                 fetchInit.method = 'GET';
                 fetchInit.body = undefined;
+                // Fetch's redirect algorithm removes headers describing the
+                // discarded body. Copy all HeadersInit forms without mutating
+                // the caller's headers.
+                const headers = new Headers(fetchInit.headers);
+                for (const name of ['content-encoding', 'content-language', 'content-location', 'content-type', 'content-length']) {
+                    headers.delete(name);
+                }
+                fetchInit.headers = headers;
             }
 
             // Credentials were issued for the original origin - never hand them to another.
